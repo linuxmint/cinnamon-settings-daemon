@@ -2124,7 +2124,7 @@ suspend_with_lid_closed (CsdPowerManager *manager)
         CsdPowerActionType action_type;
 
         /* we have different settings depending on AC state */
-        if (system_on_battery (manager)) {
+        if (up_client_get_on_battery (manager->priv->up_client)) {
                 action_type = g_settings_get_enum (manager->priv->settings,
                                                    "lid-close-battery-action");
         } else {
@@ -2177,7 +2177,7 @@ lid_state_changed_cb (UpClient *client, GParamSpec *pspec, CsdPowerManager *mana
         gboolean lid_is_closed;
         gboolean on_battery;
         
-        on_battery = system_on_battery(manager);
+        on_battery = up_client_get_on_battery (manager->priv->up_client);
         if (!on_battery) {
             /* if we are playing a critical charge sound loop on AC, stop it */
             if (manager->priv->critical_alert_timeout_id > 0) {
@@ -2427,7 +2427,7 @@ idle_set_mode (CsdPowerManager *manager, CsdPowerIdleMode mode)
         if (mode == CSD_POWER_IDLE_MODE_DIM) {
 
                 /* have we disabled the action */
-                if (system_on_battery (manager)) {
+                if (up_client_get_on_battery (manager->priv->up_client)) {
                         ret = g_settings_get_boolean (manager->priv->settings,
                                                       "idle-dim-battery");
                 } else {
@@ -2485,7 +2485,7 @@ idle_set_mode (CsdPowerManager *manager, CsdPowerIdleMode mode)
         /* sleep */
         } else if (mode == CSD_POWER_IDLE_MODE_SLEEP) {
 
-                if (system_on_battery (manager)) {
+                if (up_client_get_on_battery (manager->priv->up_client)) {
                         action_type = g_settings_get_enum (manager->priv->settings,
                                                            "sleep-inactive-battery-type");
                 } else {
@@ -2719,7 +2719,7 @@ idle_configure (CsdPowerManager *manager)
 
         /* set up blank callback even when session is not idle,
          * but only if we actually want to blank. */
-        on_battery = system_on_battery (manager);
+        on_battery = up_client_get_on_battery (manager->priv->up_client);
         if (on_battery) {
                 timeout_blank = g_settings_get_int (manager->priv->settings,
                                                     "sleep-display-battery");
