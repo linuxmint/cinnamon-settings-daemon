@@ -206,6 +206,7 @@ static void      setup_locker_process (gpointer user_data);
 static void      lock_screen_with_custom_saver (CsdPowerManager *manager, gchar *custom_saver, gboolean idle_lock);
 static void      activate_screensaver (CsdPowerManager *manager, gboolean force_lock);
 static void      kill_lid_close_safety_timer (CsdPowerManager *manager);
+static void      power_source_changed (CsdPowerManager *manager);
 
 static void      backlight_get_output_id (CsdPowerManager *manager, gint *xout, gint *yout);
 
@@ -1699,6 +1700,10 @@ device_properties_changed_cb (UpDevice *device, GParamSpec *pspec, CsdPowerManag
 
                 /* save new state */
                 g_object_set_data (G_OBJECT(device), "engine-state-old", GUINT_TO_POINTER(state));
+
+                if (kind == UP_DEVICE_KIND_BATTERY) {
+                        power_source_changed (manager);
+                }
         }
 
         /* check the warning state has not changed */
@@ -2177,7 +2182,7 @@ lid_state_changed_cb (UpClient *client, GParamSpec *pspec, CsdPowerManager *mana
         gboolean lid_is_closed;
         gboolean on_battery;
         
-        on_battery = system_on_battery(manager);
+        on_battery = system_on_battery (manager);
         if (!on_battery) {
             /* if we are playing a critical charge sound loop on AC, stop it */
             if (manager->priv->critical_alert_timeout_id > 0) {
@@ -2789,12 +2794,18 @@ idle_configure (CsdPowerManager *manager)
 }
 
 static void
+power_source_changed (CsdPowerManager *manager)
+{
+        idle_configure (manager);
+        lid_state_changed_cb (manager->priv->up_client, NULL, manager);
+}
+
+static void
 up_client_on_battery_cb (UpClient *client,
                          GParamSpec *pspec,
                          CsdPowerManager *manager)
 {
-        idle_configure (manager);
-        lid_state_changed_cb(client, pspec, manager);
+        power_source_changed (manager);
 }
 
 static void
