@@ -130,6 +130,7 @@ struct CsdPowerManagerPrivate
         gboolean                 use_time_primary;
         GIcon                   *previous_icon;
         guint                    previous_percentage;
+        GVariant                *previous_devices;
         GPtrArray               *devices_array;
         guint                    action_percentage;
         guint                    action_time;
@@ -209,6 +210,7 @@ static void      kill_lid_close_safety_timer (CsdPowerManager *manager);
 static void      power_source_changed (CsdPowerManager *manager);
 
 static void      backlight_get_output_id (CsdPowerManager *manager, gint *xout, gint *yout);
+static GVariant *device_to_variant_blob (UpDevice *device, gboolean with_time);
 
 static void device_properties_changed_cb (UpDevice *device, GParamSpec *pspec, CsdPowerManager *manager);
 
@@ -379,7 +381,8 @@ typedef enum {
 static void
 engine_emit_changed (CsdPowerManager *manager,
                      gboolean         icon_changed,
-                     gboolean         percentage_changed)
+                     gboolean         percentage_changed,
+                     gboolean         devices_changed)
 {
         /* not yet connected to the bus */
         if (manager->priv->power_iface == NULL)
@@ -410,6 +413,9 @@ engine_emit_changed (CsdPowerManager *manager,
         if (need_flush) {
                 g_dbus_interface_skeleton_flush (G_DBUS_INTERFACE_SKELETON (manager->priv->power_iface));
         }
+
+        if (devices_changed)
+                csd_power_emit_devices_changed (manager->priv->power_iface);
 }
 
 static CsdPowerManagerWarning
@@ -738,18 +744,60 @@ engine_recalculate_state_percentage (CsdPowerManager *manager)
         return TRUE;
 }
 
+static GVariant *
+engine_get_devices_variant (CsdPowerManager *manager,
+                            gboolean         with_time)
+{
+        GVariantBuilder builder;
+        GPtrArray *array;
+        guint i;
+
+        g_variant_builder_init (&builder, G_VARIANT_TYPE ("a(sssusduut)"));
+
+        array = manager->priv->devices_array;
+        for (i = 0; i < array->len; i++)
+                g_variant_builder_add_value (&builder,
+                                             device_to_variant_blob (g_ptr_array_index (array, i), with_time));
+
+        return g_variant_builder_end (&builder);
+}
+
+static gboolean
+engine_recalculate_state_devices (CsdPowerManager *manager)
+{
+        GVariant *devices;
+
+        /* time estimates change on every refresh, leave them out */
+        devices = g_variant_ref_sink (engine_get_devices_variant (manager, FALSE));
+
+        if (manager->priv->previous_devices != NULL &&
+            g_variant_equal (manager->priv->previous_devices, devices)) {
+                g_variant_unref (devices);
+                return FALSE;
+        }
+
+        g_clear_pointer (&manager->priv->previous_devices, g_variant_unref);
+        manager->priv->previous_devices = devices;
+        return TRUE;
+}
+
 static void
 engine_recalculate_state (CsdPowerManager *manager)
 {
         gboolean icon_changed = FALSE;
         gboolean percentage_changed = FALSE;
+        gboolean devices_changed = FALSE;
 
         icon_changed = engine_recalculate_state_icon (manager);
         percentage_changed = engine_recalculate_state_percentage (manager);
+        devices_changed = engine_recalculate_state_devices (manager);
 
-        /* emit if the icon or percentage has changed */
+        /* a property change already makes clients refresh their devices */
         if (icon_changed || percentage_changed)
-                engine_emit_changed (manager, icon_changed, percentage_changed);
+                devices_changed = FALSE;
+
+        if (icon_changed || percentage_changed || devices_changed)
+                engine_emit_changed (manager, icon_changed, percentage_changed, devices_changed);
 }
 
 static UpDevice *
@@ -4178,6 +4226,8 @@ csd_power_manager_stop (CsdPowerManager *manager)
                 manager->priv->previous_icon = NULL;
         }
 
+        g_clear_pointer (&manager->priv->previous_devices, g_variant_unref);
+
         if (manager->priv->session_proxy != NULL) {
                 g_object_unref (manager->priv->session_proxy);
                 manager->priv->session_proxy = NULL;
@@ -4235,9 +4285,11 @@ csd_power_manager_finalize (GObject *object)
 }
 
 static GVariant *
-device_to_variant_blob (UpDevice *device)
+device_to_variant_blob (UpDevice *device,
+                        gboolean  with_time)
 {
-        const gchar *object_path, *vendor, *model;
+        const gchar *object_path;
+        gchar *vendor, *model;
         gchar *device_icon;
         gdouble percentage;
         GIcon *icon;
@@ -4270,7 +4322,9 @@ device_to_variant_blob (UpDevice *device)
         }
 
         /* only return time for these simple states */
-        if (state == UP_DEVICE_STATE_DISCHARGING)
+        if (!with_time)
+                time_state = 0;
+        else if (state == UP_DEVICE_STATE_DISCHARGING)
                 time_state = time_empty;
         else if (state == UP_DEVICE_STATE_CHARGING)
                 time_state = time_full;
@@ -4291,6 +4345,8 @@ device_to_variant_blob (UpDevice *device)
                                state,
                                battery_level,
                                time_state);
+        g_free (vendor);
+        g_free (model);
         g_free (device_icon);
         g_object_unref (icon);
         return value;
@@ -4525,7 +4581,7 @@ power_iface_handle_get_primary_device (CsdPower              *object,
         }
 
         /* return the value */
-        value = device_to_variant_blob (device);
+        value = device_to_variant_blob (device, TRUE);
         tuple = g_variant_new_tuple (&value, 1);
         g_dbus_method_invocation_return_value (invocation, tuple);
         g_object_unref (device);
@@ -4539,31 +4595,14 @@ power_iface_handle_get_devices (CsdPower              *object,
                                 gpointer               user_data)
 {
         CsdPowerManager *manager = CSD_POWER_MANAGER (user_data);
-        UpDevice *device;
-        GPtrArray *array;
-        guint i;
-        GVariantBuilder *builder;
         GVariant *tuple = NULL;
         GVariant *value = NULL;
 
         g_debug ("Handling Power interface method GetDevices");
 
-        /* create builder */
-        builder = g_variant_builder_new (G_VARIANT_TYPE("a(sssusduut)"));
-
-        /* add each tuple to the array */
-        array = manager->priv->devices_array;
-        for (i=0; i<array->len; i++) {
-                device = g_ptr_array_index (array, i);
-                value = device_to_variant_blob (device);
-                g_variant_builder_add_value (builder, value);
-        }
-
-        /* return the value */
-        value = g_variant_builder_end (builder);
+        value = engine_get_devices_variant (manager, TRUE);
         tuple = g_variant_new_tuple (&value, 1);
         g_dbus_method_invocation_return_value (invocation, tuple);
-        g_variant_builder_unref (builder);
 
         return TRUE;
 }

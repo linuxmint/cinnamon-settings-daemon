@@ -14,5 +14,7 @@
     <method name='GetDevices'>
       <arg name='devices' type='a(sssusduut)' direction='out' />
     </method>
+    <signal name='DevicesChanged'>
+    </signal>
   </interface>
 </node>
