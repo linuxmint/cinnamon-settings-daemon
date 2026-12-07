@@ -1,3 +1,13 @@
+cinnamon-settings-daemon (6.8.3) adrien; urgency=medium
+
+  [ Michał Fox ]
+  * csd-media-keys-manager.c: Fix touchpad toggle when no mouse is present (#484)
+
+  [ Michael Webster ]
+  * power: Re-check lid and idle policy when the battery state changes
+
+ -- Clement Lefebvre <root@linuxmint.com>  Mon, 07 Dec 2026 14:46:10 +0000
+
 cinnamon-settings-daemon (6.8.2) adrien; urgency=medium
 
   [ Michael Webster ]
