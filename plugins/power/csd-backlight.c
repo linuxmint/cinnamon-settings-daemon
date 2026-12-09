@@ -73,11 +73,49 @@ sysfs_read_int (const gchar *device_path, const gchar *attribute)
     return value;
 }
 
+typedef enum {
+    CONNECTOR_ANY,
+    CONNECTOR_PRESENT,
+    CONNECTOR_ENABLED
+} ConnectorMatch;
+
+static gboolean
+sysfs_device_matches (GUdevDevice *device, const gchar *type, ConnectorMatch match)
+{
+    g_autoptr(GUdevDevice) connector = NULL;
+
+    if (g_strcmp0 (g_udev_device_get_sysfs_attr (device, "type"), type) != 0)
+        return FALSE;
+    if (sysfs_read_int (g_udev_device_get_sysfs_path (device), "max_brightness") <= 0)
+        return FALSE;
+    if (match == CONNECTOR_ANY)
+        return TRUE;
+
+    connector = g_udev_device_get_parent_with_subsystem (device, "drm", "drm_connector");
+    if (connector == NULL)
+        return FALSE;
+
+    return match == CONNECTOR_PRESENT ||
+           g_strcmp0 (g_udev_device_get_sysfs_attr (connector, "enabled"), "enabled") == 0;
+}
+
 static GUdevDevice *
 sysfs_find_device (GUdevClient *client)
 {
-    /* the kernel's sysfs-class-backlight ABI says to prefer firmware over platform over raw */
-    const gchar *preferred_types[] = { "firmware", "platform", "raw" };
+    /* The kernel's sysfs-class-backlight ABI says to prefer firmware over platform
+     * over raw. A raw device without a drm connector parent may not drive the
+     * panel at all (nvidia_0 on hybrid laptops); the panel's connector may be
+     * disabled (lid closed, external display only). */
+    const struct {
+        const gchar *type;
+        ConnectorMatch match;
+    } preferred[] = {
+        { "firmware", CONNECTOR_ANY },
+        { "platform", CONNECTOR_ANY },
+        { "raw", CONNECTOR_ENABLED },
+        { "raw", CONNECTOR_PRESENT },
+        { "raw", CONNECTOR_ANY }
+    };
     GUdevDevice *found = NULL;
     GList *devices;
     GList *l;
@@ -85,17 +123,14 @@ sysfs_find_device (GUdevClient *client)
 
     devices = g_udev_client_query_by_subsystem (client, "backlight");
 
-    for (i = 0; i < G_N_ELEMENTS (preferred_types) && found == NULL; i++) {
+    for (i = 0; i < G_N_ELEMENTS (preferred) && found == NULL; i++) {
         for (l = devices; l != NULL; l = l->next) {
             GUdevDevice *device = l->data;
 
-            if (g_strcmp0 (g_udev_device_get_sysfs_attr (device, "type"), preferred_types[i]) != 0)
-                continue;
-            if (sysfs_read_int (g_udev_device_get_sysfs_path (device), "max_brightness") <= 0)
-                continue;
-
-            found = g_object_ref (device);
-            break;
+            if (sysfs_device_matches (device, preferred[i].type, preferred[i].match)) {
+                found = g_object_ref (device);
+                break;
+            }
         }
     }
 
