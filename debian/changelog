@@ -1,3 +1,10 @@
+cinnamon-settings-daemon (6.8.5) adrien; urgency=medium
+
+  [ Michael Webster ]
+  * csd-backlight: Prefer raw backlights attached to a drm connector
+
+ -- Clement Lefebvre <root@linuxmint.com>  Mon, 14 Dec 2026 13:51:17 +0000
+
 cinnamon-settings-daemon (6.8.4) adrien; urgency=medium
 
   [ Michael Webster ]
