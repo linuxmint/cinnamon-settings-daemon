@@ -1451,6 +1451,18 @@ do_text_size_action (CsdMediaKeysManager *manager,
 		g_settings_set_double (manager->priv->interface_settings, "text-scaling-factor", best);
 }
 
+/* The saved theme is NULL when the session started in high contrast */
+static void
+restore_theme (CsdMediaKeysManager *manager,
+	       const char          *key,
+	       const char          *theme)
+{
+	if (theme == NULL)
+		g_settings_reset (manager->priv->interface_settings, key);
+	else
+		g_settings_set_string (manager->priv->interface_settings, key, theme);
+}
+
 static void
 do_toggle_contrast_action (CsdMediaKeysManager *manager)
 {
@@ -1463,14 +1475,11 @@ do_toggle_contrast_action (CsdMediaKeysManager *manager)
 	g_free (theme);
 
 	if (high_contrast != FALSE) {
-		if (manager->priv->gtk_theme == NULL)
-			g_settings_reset (manager->priv->interface_settings, "gtk-theme");
-		else
-			g_settings_set (manager->priv->interface_settings, "gtk-theme", manager->priv->gtk_theme);
-		g_settings_set (manager->priv->interface_settings, "icon-theme", manager->priv->icon_theme);
+		restore_theme (manager, "gtk-theme", manager->priv->gtk_theme);
+		restore_theme (manager, "icon-theme", manager->priv->icon_theme);
 	} else {
-		g_settings_set (manager->priv->interface_settings, "gtk-theme", HIGH_CONTRAST);
-		g_settings_set (manager->priv->interface_settings, "icon-theme", HIGH_CONTRAST);
+		g_settings_set_string (manager->priv->interface_settings, "gtk-theme", HIGH_CONTRAST);
+		g_settings_set_string (manager->priv->interface_settings, "icon-theme", HIGH_CONTRAST);
 	}
 }
 
@@ -1994,6 +2003,10 @@ start_media_keys_idle_cb (CsdMediaKeysManager *manager)
 		manager->priv->gtk_theme = NULL;
 	}
 	manager->priv->icon_theme = g_settings_get_string (manager->priv->interface_settings, "icon-theme");
+	if (g_str_equal (manager->priv->icon_theme, HIGH_CONTRAST)) {
+		g_free (manager->priv->icon_theme);
+		manager->priv->icon_theme = NULL;
+	}
 
         init_screens (manager);
 
