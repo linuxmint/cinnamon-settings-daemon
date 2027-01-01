@@ -2643,13 +2643,9 @@ idle_is_session_inhibited (CsdPowerManager *manager, guint mask)
  *  @idle_time: Current idle time, in seconds.
  *  @timeout: The new timeout we want to set, in seconds.
  *
- *  On slow machines, or machines that have lots to load duing login,
- *  the current idle time could be bigger than the requested timeout.
- *  In this case the scheduled idle timeout will never fire, unless
- *  some user activity (keyboard, mouse) resets the current idle time.
- *  Instead of relying on user activity to correct this issue, we need
- *  to adjust timeout, as related to current idle time, so the idle
- *  timeout will fire as designed.
+ *  The current idle time can already be longer than the requested timeout,
+ *  for example when suspend was inhibited for a while, or when login was
+ *  slow. In this case, count the timeout from now on.
  *
  *  Return value: timeout to set, adjusted according to current idle time.
  **/
@@ -2657,15 +2653,9 @@ static guint
 idle_adjust_timeout (guint idle_time, guint timeout)
 {
         /* allow 2 sec margin for messaging delay. */
-        idle_time += 2;
+        if (timeout > 0 && timeout < idle_time + 2)
+                timeout += idle_time;
 
-        /* Double timeout until it's larger than current idle time.
-         * Give up for ultra slow machines. (86400 sec = 24 hours) */
-        while (timeout < idle_time &&
-               timeout < 86400 &&
-               timeout > 0) {
-                timeout *= 2;
-        }
         return timeout;
 }
 
